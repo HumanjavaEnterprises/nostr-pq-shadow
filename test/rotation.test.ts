@@ -196,6 +196,25 @@ describe('verifyRotationChain', () => {
       reason: 'unused commitment',
     });
     const stray = createCommitment({ nostrSecretKey: nsec(41), shadowSecretKey: shadows[0].secretKey, createdAt: 10 });
-    expect((await verifyRotationChain({ commitment: commits[0], rotations: rots, commitments: [...later, entry(stray)], ...policy })).ok).toBe(false);
+    const v = verifierFor({ [commits[1].id]: at(100), [commits[2].id]: at(101), [stray.id]: at(102) });
+    expect((await verifyRotationChain({ commitment: commits[0], rotations: rots, commitments: [...later, entry(stray)], ...policy, verifier: v })).ok).toBe(false);
+  });
+  it('an unanchored commitment (forged after Q-Day) cannot block a valid chain', async () => {
+    const forgedForK1 = createCommitment({ nostrSecretKey: keys[1], shadowSecretKey: shadowKey(42).secretKey, createdAt: 11 });
+    const strayK9 = createCommitment({ nostrSecretKey: nsec(43), shadowSecretKey: shadowKey(42).secretKey, createdAt: 11 });
+    for (const extra of [forgedForK1, strayK9]) {
+      const r = await verifyRotationChain({ commitment: commits[0], rotations: rots, commitments: [...later, entry(extra)], ...policy });
+      expect(r.ok).toBe(true);
+    }
+  });
+  it('a later key with several anchored commitments uses the earliest, as resolveStanding does', async () => {
+    const laterK1 = createCommitment({ nostrSecretKey: keys[1], shadowSecretKey: shadowKey(42).secretKey, createdAt: 11 });
+    const v = verifierFor({ [commits[1].id]: at(100), [commits[2].id]: at(101), [laterK1.id]: at(500) });
+    expect((await verifyRotationChain({ commitment: commits[0], rotations: rots, commitments: [...later, entry(laterK1)], ...policy, verifier: v })).ok).toBe(true);
+    const tie = verifierFor({ [commits[1].id]: at(100), [commits[2].id]: at(101), [laterK1.id]: at(100) });
+    expect(await verifyRotationChain({ commitment: commits[0], rotations: rots, commitments: [...later, entry(laterK1)], ...policy, verifier: tie })).toEqual({
+      ok: false,
+      reason: 'ambiguous commitment',
+    });
   });
 });

@@ -14,7 +14,7 @@ Wire format v2. Not compatible with 0.1.0 events.
 - `generateShadowKey()` takes no arguments and returns `{ root, keypair }`. The keygen seed is `HKDF-SHA256(root, "nostr-pq-shadow/seed/v2/<alg>")`.
 - Q-Day checks use block height (`qDayHeight`, `tipHeight`, `minDepth`); block time is display only.
 - `OtsProofVerifier` returns `anchored`, `pending`, `unchecked` or `invalid`; `verifyCommitmentTimestamp` reports `unknown` for unchecked proofs. `pending` covers any proof with no recognised Bitcoin attestation (calendar or unknown notary only) and never blocks standing. `unchecked` may carry the least claimed `blockHeight`; an unchecked competitor above the winning height, at or after Q-Day, or for the winning shadow key does not block standing.
-- `verifyRotationChain` is async and takes the Q-Day policy (`verifier`, `qDayHeight`, `tipHeight`, `minDepth`). `commitments` entries are `{ commitment, attestation }`; each one that authorises a later link must be anchored before Q-Day. `created_at` must strictly increase along the chain, and unused commitments fail closed.
+- `verifyRotationChain` is async and takes the Q-Day policy (`verifier`, `qDayHeight`, `tipHeight`, `minDepth`). `commitments` entries are `{ commitment, attestation }`; each one that authorises a later link must be anchored before Q-Day. `created_at` must strictly increase along the chain, and unused commitments fail closed. Each later key's commitment is chosen by the standing rule; supplied commitments not anchored before Q-Day are ignored, so a forged one cannot block a chain.
 
 ### Added
 - `verifyRotationChain` with fail-closed gap, fork and depth handling.

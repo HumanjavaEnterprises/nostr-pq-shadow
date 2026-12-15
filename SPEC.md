@@ -158,6 +158,7 @@ Each rotation is tied to a commitment of the key it rotates away from. After rot
 - follows `prev` links from the root commitment;
 - requires every commitment that authorises a later link to have a valid timestamp below `qDayHeight`; an unchecked one is "unknown" and the chain is rejected;
 - requires `created_at` to strictly increase from each link to the next (a consistency check, not an ordering rule);
+- picks each later key's commitment by the standing rule above (earliest anchor before Q-Day at full depth). Supplied commitments that are not anchored before Q-Day are ignored, so a commitment forged after Q-Day cannot block a chain; a tie is an ambiguous commitment and an unchecked competitor is unknown;
 - fails closed on any gap, fork, ambiguous commitment, unused rotation, unused commitment or depth above its limit (16 in this implementation): the result is invalid, never partial.
 
 The root commitment's standing is resolved separately (see Standing).
