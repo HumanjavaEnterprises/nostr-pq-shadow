@@ -44,7 +44,7 @@ Wire format v2. Not compatible with 0.1.0 events.
 - SPEC guidance on verifier bounds and header trust; SECURITY guidance on storing shadow keys in apps.
 - SPEC sections on standing, chains, revocation, seed backup, relay size and related proposals.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - not published
 
 ### Added
 - SLH-DSA-SHA2-128f shadow key generation (random or 48-byte seed) and zeroisation helpers.
