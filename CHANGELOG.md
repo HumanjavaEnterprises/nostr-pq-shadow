@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.2.0] - Unreleased
+
+Wire format v2. Not compatible with 0.1.0 events.
+
+### Changed
+- Shadow keys are now SLH-DSA-SHA2-128s (7,856-byte signatures; commitments about 11 KB). 128f is a known but disabled algorithm name.
+- Per-purpose FIPS 205 contexts `nostr-pq-shadow/v2/{commit,rotate,revoke}`, with the same string as message prefix. `SHADOW_CONTEXT` is replaced by `shadowContext(purpose)`.
+- `shadowSign` and `verifyShadowSignature` take a purpose as first argument and sign deterministically.
+- The algorithm name is bound into the signed commit message; verifiers reject unknown names.
+- Commitments no longer carry a `shadow-hash` tag; a legacy one is ignored.
+- Rotation message adds `prev` and `created_at`; rotation events add a `prev` tag.
+- `generateShadowKey()` takes no arguments and returns `{ root, keypair }`. The keygen seed is `HKDF-SHA256(root, "nostr-pq-shadow/seed/v2/<alg>")`.
+- Q-Day checks use block height (`qDayHeight`, `tipHeight`, `minDepth`); block time is display only.
+- `OtsProofVerifier` returns `anchored`, `pending`, `unchecked` or `invalid`; `verifyCommitmentTimestamp` reports `unknown` for unchecked proofs.
+
+### Added
+- `verifyRotationChain` with fail-closed gap, fork and depth handling.
+- `resolveRotations` with order-independent equivocation detection.
+- Provisional kind 1342 revocation (`createRevocation`, `verifyRevocation`) signed by the nsec and the old shadow key, with optional replacement.
+- `resolveStanding`: earliest anchored commitment wins, with `tied`, `conflicts-unknown`, `none` and `revoked` outcomes.
+- NIP-03 `["v", "2"]` digests (`sha256(id || sig)`) via `otsDigest(event, { version: 2 })`.
+- `shadowKeyFromRoot`, `shadowKeyFromSeed`, `deriveShadowSeed`, and bech32 `pqshadowsec` backup (`encodeShadowRoot`, `decodeShadowRoot`).
+- Test-only OTS reference walker and a hand-built proof fixture.
+- SPEC sections on standing, chains, revocation, seed backup, relay size and related proposals.
+
 ## [0.1.0] - Unreleased
 
 ### Added
