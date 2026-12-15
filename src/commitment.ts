@@ -7,6 +7,7 @@ import {
   eventByteLength,
   getPublicKeyHex,
   getSingleTag,
+  isEventShape,
   nowSeconds,
   signEvent,
   verifyEventSignature,
@@ -78,6 +79,8 @@ export function createCommitment(opts: CreateCommitmentOptions): NostrEvent {
  */
 export function verifyCommitment(event: unknown): VerifyResult<ShadowCommitment> {
   try {
+    if (!isEventShape(event)) return { ok: false, reason: 'invalid event or signature' };
+    if (eventByteLength(event) > MAX_EVENT_BYTES) return { ok: false, reason: 'event too large' };
     if (!verifyEventSignature(event)) return { ok: false, reason: 'invalid event or signature' };
     const e = event as NostrEvent;
     if (e.kind !== KIND_SHADOW_COMMITMENT) return { ok: false, reason: 'wrong kind' };

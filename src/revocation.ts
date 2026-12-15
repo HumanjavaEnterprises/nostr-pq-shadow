@@ -11,6 +11,7 @@ import {
   eventByteLength,
   getPublicKeyHex,
   getSingleTag,
+  isEventShape,
   nowSeconds,
   signEvent,
   verifyEventSignature,
@@ -79,6 +80,8 @@ export function createRevocation(opts: CreateRevocationOptions): NostrEvent {
 /** @internal Verify a revocation against an already verified commitment. */
 export function verifyRevocationAgainst(revocation: unknown, c: ShadowCommitment): VerifyResult<ShadowRevocation> {
   try {
+    if (!isEventShape(revocation)) return { ok: false, reason: 'invalid event or signature' };
+    if (eventByteLength(revocation) > MAX_EVENT_BYTES) return { ok: false, reason: 'event too large' };
     if (!verifyEventSignature(revocation)) return { ok: false, reason: 'invalid event or signature' };
     const r = revocation as NostrEvent;
     if (r.kind !== KIND_SHADOW_REVOCATION) return { ok: false, reason: 'wrong kind' };

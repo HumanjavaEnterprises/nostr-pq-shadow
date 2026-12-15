@@ -13,6 +13,7 @@ import {
   eventByteLength,
   getPublicKeyHex,
   getSingleTag,
+  isEventShape,
   nowSeconds,
   signEvent,
   verifyEventSignature,
@@ -83,6 +84,8 @@ export function createRotation(opts: CreateRotationOptions): NostrEvent {
 
 function verifyRotationAgainst(rotation: unknown, c: ShadowCommitment): VerifyResult<ShadowRotation> {
   try {
+    if (!isEventShape(rotation)) return { ok: false, reason: 'invalid event or signature' };
+    if (eventByteLength(rotation) > MAX_EVENT_BYTES) return { ok: false, reason: 'event too large' };
     if (!verifyEventSignature(rotation)) return { ok: false, reason: 'invalid event or signature' };
     const r = rotation as NostrEvent;
     if (r.kind !== KIND_SHADOW_ROTATION) return { ok: false, reason: 'wrong kind' };

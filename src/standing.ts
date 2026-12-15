@@ -11,6 +11,7 @@
  * - `created_at` is never used.
  */
 import { verifyCommitment } from './commitment.js';
+import { isEventShape } from './event.js';
 import { verifyRevocationAgainst, KIND_SHADOW_REVOCATION } from './revocation.js';
 import { MAX_CANDIDATES } from './rotation.js';
 import { verifyEventTimestamp, type TimestampPolicy } from './ots.js';
@@ -80,8 +81,8 @@ export async function resolveStanding(params: StandingParams): Promise<StandingR
   let unknownRevocation = false;
   for (const rv of revocations) {
     const r = rv?.revocation as NostrEvent | undefined;
-    if (!r || typeof r !== 'object' || r.kind !== KIND_SHADOW_REVOCATION) continue;
-    const target = commitmentsById.get(r.tags?.find?.((t) => t[0] === 'e')?.[1] ?? '');
+    if (!isEventShape(r) || r.kind !== KIND_SHADOW_REVOCATION) continue;
+    const target = commitmentsById.get(r.tags.find((t) => t[0] === 'e')?.[1] ?? '');
     if (!target) continue;
     const v = verifyRevocationAgainst(r, target);
     if (!v.ok) continue;
