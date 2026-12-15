@@ -94,7 +94,7 @@ describe('verifyCommitmentTimestamp (height based)', () => {
       ok: true,
       value: { eventId: commitment.id, blockHeight: 900_000, blockTime: 1_800_000_000, depth: TIP - 900_000 + 1 },
     });
-    expect(bytesToHex(verifier.mock.calls[0][0].digest)).toBe(commitment.id);
+    expect(bytesToHex((verifier.mock.calls[0] as unknown as [{ digest: Uint8Array }])[0].digest)).toBe(commitment.id);
   });
   it('qDayHeight boundary: equal is rejected, one less is accepted', async () => {
     const p = { qDayHeight: 500, tipHeight: 1000 };
