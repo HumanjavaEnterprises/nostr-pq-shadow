@@ -1,8 +1,21 @@
 # Changelog
 
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Versions before the first npm release were never published; the version number tracks the wire format.
+
 ## [0.2.0] - Unreleased
 
 Wire format v2. Not compatible with 0.1.0 events.
+
+### Packaging
+- Exports map: `import` and `require` conditions each with their own types, a `./browser` subpath for the IIFE bundle, and no `browser`, `worker` or `workerd` conditions (the `browser` condition pointed bundlers at a file with no exports). `main` points at the CommonJS build.
+- Sourcemaps are no longer built or shipped. `CHANGELOG.md` is included in the package.
+- `check:pkg` script (publint, are-the-types-wrong, `npm pack --dry-run`) runs before publishing.
+- README usage is executed by the test suite.
 
 ### Changed
 - Shadow keys are now SLH-DSA-SHA2-128s (7,856-byte signatures; commitments about 11 KB). 128f is a known but disabled algorithm name.

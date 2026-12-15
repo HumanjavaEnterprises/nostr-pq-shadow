@@ -21,9 +21,24 @@ The design is inspired by [Q-Proof](https://github.com/timechainimmortality/q-pr
 npm install nostr-pq-shadow
 ```
 
-Node >= 22.12, ESM and CommonJS, plus a browser IIFE bundle (`NostrPqShadow`). Runtime dependencies are `@noble/post-quantum`, `@noble/curves` and `@noble/hashes`, pinned exact.
+Node >= 22.12, ESM and CommonJS. Runtime dependencies are `@noble/post-quantum`, `@noble/curves` and `@noble/hashes`, pinned exact.
+
+In a page without a bundler, the browser bundle exposes a global `NostrPqShadow`:
+
+```html
+<script src="https://unpkg.com/nostr-pq-shadow@0.2.0/dist/browser/nostr-pq-shadow.min.js"></script>
+```
+
+The same file is exported as `nostr-pq-shadow/browser` for tooling that copies or serves it. It is a classic script that sets a global, not a module to import.
 
 ## Usage
+
+The snippet runs as written (the test suite executes it). Four inputs come from elsewhere in your app and are not part of this library:
+
+- `myOtsClient`: your OpenTimestamps client, here with a `stamp(digest)` method that returns the `.ots` proof bytes.
+- `myOtsVerifier`: your OTS plus Bitcoin header verifier (an `OtsProofVerifier`).
+- `qDayHeight`: the agreed Q-Day as a Bitcoin block height.
+- `tipHeight`: the current best block height you trust.
 
 ```ts
 import {
@@ -32,11 +47,18 @@ import {
   createCommitment,
   otsDigest,
   buildOtsAttestation,
+  signEvent,
+  getPublicKeyHex,
   resolveStanding,
   createRotation,
   verifyRotation,
   destroyShadowKey,
 } from 'nostr-pq-shadow';
+
+// The user's Nostr secret key, and the key of the identity they will rotate to
+const nsecBytes = crypto.getRandomValues(new Uint8Array(32));
+const newNsecBytes = crypto.getRandomValues(new Uint8Array(32));
+const pubkey = getPublicKeyHex(nsecBytes);
 
 // 1. Shadow key from independent entropy. Back up the root (pqshadowsec1...) offline.
 const { root, keypair } = generateShadowKey();
@@ -45,9 +67,9 @@ const backup = encodeShadowRoot(root);
 // 2. Commitment, signed by both keys (about 11 KB on the wire)
 const commitment = createCommitment({ nostrSecretKey: nsecBytes, shadowSecretKey: keypair.secretKey });
 
-// 3. Timestamp: stamp otsDigest(commitment) with any OpenTimestamps client, then
-const unsignedAttestation = buildOtsAttestation({ target: commitment, otsProof, pubkey });
-// sign and publish as a NIP-03 kind 1040 event
+// 3. Timestamp the commitment with any OpenTimestamps client, then publish a NIP-03 kind 1040 event
+const otsProof = await myOtsClient.stamp(otsDigest(commitment));
+const attestation = signEvent(buildOtsAttestation({ target: commitment, otsProof, pubkey }), nsecBytes);
 
 // After Q-Day, anyone resolves which commitment speaks for the npub, with their own
 // OTS + Bitcoin header verifier and an agreed Q-Day block height:
@@ -61,7 +83,7 @@ const standing = await resolveStanding({
 
 // 4. The shadow key authorises a new identity
 const rotation = createRotation({ commitment, shadowSecretKey: keypair.secretKey, newNostrSecretKey: newNsecBytes });
-verifyRotation(rotation, commitment); // { ok: true, value: { oldPubkey, newPubkey, prev, ... } }
+const checked = verifyRotation(rotation, commitment); // { ok: true, value: { oldPubkey, newPubkey, prev, ... } }
 
 destroyShadowKey({ root, keypair }); // zeroise
 ```
@@ -89,18 +111,28 @@ destroyShadowKey({ root, keypair }); // zeroise
 | `verifyCommitmentTimestamp({ commitment, attestation, verifier, qDayHeight, tipHeight, minDepth? })` | Height-based pre-Q-Day check with a caller-supplied OTS verifier |
 | `signEvent`, `verifyEventSignature`, `getEventHash`, `getPublicKeyHex` | Minimal NIP-01 helpers |
 
-All `verify*` functions return a result object and never throw. Timestamp checks distinguish `invalid`, `pending`, `unknown` (could not be checked), `shallow` and `after-q-day`. Secrets are accepted only as `Uint8Array`, are never retained, logged or mutated by the library, and the library makes no network calls.
+Secrets are accepted only as `Uint8Array`, are never retained, logged or mutated by the library, and the library makes no network calls.
+
+## Errors and results
+
+All `verify*` functions return `{ ok: true, value } | { ok: false, reason }` and never throw. Timestamp checks distinguish `invalid`, `pending`, `unknown` (could not be checked), `shallow` and `after-q-day`. Constructors (`createCommitment`, `createRotation`, ...) throw a `TypeError` or `Error` on invalid input.
+
+### Differences from nostr-companion-pairing
+
+The sibling `nostr-companion-pairing` throws a `PairingError` with a typed `code` by default, and its `try*` wrappers return `{ ok, code, reason }`. This library's verifiers return `{ ok, reason }` directly, because callers mostly need a yes or no plus a reason to log. Both packages pin `@noble/hashes` and `@noble/curves` at 2.5.0.
 
 ## Relays
 
 A commitment is about 11 KB and a rotation about 11 KB. Some relays limit event size, so publish to several relays and keep your own copies of every event and OTS proof.
 
-## Scripts
+## Development
 
 ```bash
-npm run build   # ESM + CJS + browser bundle
-npm test        # vitest
+npm install
+npm test
 npm run lint
+npm run build
+npm run check:pkg   # publint, are-the-types-wrong, npm pack --dry-run
 ```
 
 ## License

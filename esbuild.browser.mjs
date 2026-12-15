@@ -4,7 +4,7 @@ const result = await build({
   entryPoints: ['src/browser.ts'],
   bundle: true,
   minify: true,
-  sourcemap: true,
+  sourcemap: false,
   format: 'iife',
   globalName: 'NostrPqShadow',
   outfile: 'dist/browser/nostr-pq-shadow.min.js',
