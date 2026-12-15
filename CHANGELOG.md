@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions before the first npm release were never published; the version number tracks the wire format.
 
-## [0.2.0] - Unreleased
+## [0.3.0] - 2026-12-15
 
 - Minimum Node.js is now 24.24.0 (Node security release 2026-12-07); tests run on Node 24.
+
+## [0.2.0] - 2026-12-15
 
 Wire format v2. Not compatible with 0.1.0 events.
 

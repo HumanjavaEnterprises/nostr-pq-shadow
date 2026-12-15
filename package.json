@@ -1,6 +1,6 @@
 {
   "name": "nostr-pq-shadow",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Post-quantum shadow keys for Nostr identities: an SLH-DSA-SHA2-128s key bound to an npub by a dual-signed commitment event, timestampable via NIP-03, usable to authorise key rotation or revocation. ESM + CommonJS + browser bundle.",
   "type": "module",
   "main": "./dist/cjs/index.js",
