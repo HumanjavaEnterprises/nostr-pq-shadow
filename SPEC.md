@@ -115,7 +115,22 @@ The rotation is Schnorr-signed by the new key, proving it is held. The old key d
 
 A **commitment** is valid when: the event id and Schnorr signature are valid; `kind` is 1340; there is exactly one `shadow` and one `shadow-sig` tag; the algorithm is supported; and `shadow-sig` is a canonical base64 signature that verifies over the commit message for the event's `pubkey` and the tag's `alg`.
 
-A **timestamp** is valid when a kind 1040 attestation references the event, the OTS proof's file digest equals the expected digest (v1 or v2), and the proof is fully verified to a Bitcoin block the verifier trusts. Q-Day is a block height `qDayHeight`. The anchor height MUST be strictly below `qDayHeight`, and the anchor MUST have at least `minDepth` confirmations (default 6, counting the anchor block). Block time is display only, since miners can skew it. A proof the verifier could not check is "unknown", never "no timestamp".
+A **timestamp** is valid when a kind 1040 attestation references the event, the OTS proof's file digest equals the expected digest (v1 or v2), and the proof is fully verified to a Bitcoin block the verifier trusts. Q-Day is a block height `qDayHeight`. The anchor height MUST be strictly below `qDayHeight`, and the anchor MUST have at least `minDepth` confirmations (default 6, counting the anchor block). Block time is display only, since miners can skew it.
+
+An OTS verifier reports one of four outcomes:
+
+- **anchored**: fully verified to a Bitcoin block, at the least such height.
+- **pending**: the proof has no recognised Bitcoin attestation (only calendar or unknown-notary attestations). It anchors nothing. An attacker can always produce such a proof, so it MUST NOT block anyone else's standing.
+- **unchecked**: the proof carries a Bitcoin attestation that the verifier cannot check right now (no header for that height, offline). This is "unknown", never "no timestamp". The verifier SHOULD report the least height such an attestation names. If an unchecked Bitcoin attestation names a height below the least verified one, the verifier MUST report unchecked, not anchored, since the lower one could be the true anchor.
+- **invalid**: malformed, or does not lead to a trusted block.
+
+An unchecked proof whose claimed height is at or above `qDayHeight` cannot count even if genuine and is treated as after Q-Day.
+
+### Verifier bounds and header trust
+
+A verifier walks the proof itself and SHOULD apply these limits: proof at most 32 KiB, tree depth at most 256, at most 4096 nodes, intermediate messages at most 4096 bytes, and only the `sha256`, `append` and `prepend` operations. Weaker hashes (SHA-1, RIPEMD-160) and other operations are rejected, since a weak hash caps the strength of the whole proof. Trailing bytes are invalid.
+
+The verifier compares the walked value with the merkle root of a block header it trusts. Headers SHOULD be validated, not taken on a single server's word: from a pinned checkpoint, check previous-hash links, proof of work and difficulty retargets, and follow the most-work chain. Where a client must use an external source, it SHOULD cross-check at least two independent sources and refuse to answer from a stale view. A header source that is merely trusted, not validated, SHOULD NOT be used for standing decisions.
 
 A **rotation** is valid when: its id and Schnorr signature are valid; `kind` is 1341; it has exactly one each of `p`, `e`, `prev`, `shadow`, `shadow-sig`; `p` equals the commitment's pubkey; `e` equals the commitment id; `shadow` equals the committed shadow key; the new pubkey differs from the old; and `shadow-sig` verifies over the rotate message.
 
@@ -129,7 +144,7 @@ When several commitments exist for one npub, a verifier resolves **standing** as
 2. Commitments to the same shadow key are one candidate, at their earliest height.
 3. Shadow keys revoked by a valid revocation that is itself timestamped below `qDayHeight` are removed. A replacement commitment competes under its own anchor.
 4. The earliest height wins. Two distinct shadow keys at that height are **tied**: no winner.
-5. If any competing commitment or revocation could not be checked (unknown), the result is **conflicts-unknown**.
+5. If a commitment to another shadow key is unchecked, at an unknown height or at or below the winning height, or any revocation is unchecked, the result is **conflicts-unknown**. An unchecked proof for the winning shadow key itself, and a pending proof, do not block.
 6. More than 256 candidates yields **conflicts-unknown**.
 
 A lost shadow key cannot be replaced with the nsec alone: a new commitment never outranks an older anchored one. The recovery path is to migrate to a new npub before Q-Day.
@@ -138,7 +153,14 @@ A lost shadow key cannot be replaced with the nsec alone: a new commitment never
 
 Each rotation is tied to a commitment of the key it rotates away from. After rotating, the new key must make its own commitment with a new shadow key before it can rotate again. After Q-Day, chains therefore extend only through shadow keys committed before Q-Day.
 
-`prev` is all zeros for the first rotation from a commitment, and otherwise the id of the previous rotation in the chain. A chain verifier follows `prev` links from the root commitment and fails closed on any gap, fork, unused input or depth above its limit (16 in this implementation): the result is invalid, never partial.
+`prev` is all zeros for the first rotation from a commitment, and otherwise the id of the previous rotation in the chain. A chain verifier takes the same Q-Day policy as standing (`qDayHeight`, `minDepth`, OTS verifier) and:
+
+- follows `prev` links from the root commitment;
+- requires every commitment that authorises a later link to have a valid timestamp below `qDayHeight`; an unchecked one is "unknown" and the chain is rejected;
+- requires `created_at` to strictly increase from each link to the next (a consistency check, not an ordering rule);
+- fails closed on any gap, fork, ambiguous commitment, unused rotation, unused commitment or depth above its limit (16 in this implementation): the result is invalid, never partial.
+
+The root commitment's standing is resolved separately (see Standing).
 
 If two valid rotations are signed by the same shadow key for the same commitment and the same `prev` but name different new keys, both are invalid (**equivocation**). The result does not depend on the order in which events are seen. A verifier caps candidate sets at 256 and reports **conflicts-unknown** above that.
 

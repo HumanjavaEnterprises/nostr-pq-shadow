@@ -6,7 +6,9 @@
  * - The earliest anchor height wins. Commitments to the same shadow key are one candidate
  *   at their earliest height.
  * - Two distinct shadow keys at the winning height: `tied`, no winner.
- * - A competitor whose proof could not be checked: `conflicts-unknown`.
+ * - A competitor with a Bitcoin attestation that could not be checked, for another
+ *   shadow key, at an unknown height or at or below the winner: `conflicts-unknown`.
+ *   A proof with no recognised Bitcoin attestation is pending, not unknown.
  * - A shadow key revoked by an anchored pre-Q-Day revocation loses standing.
  * - `created_at` is never used.
  */
@@ -53,7 +55,8 @@ export async function resolveStanding(params: StandingParams): Promise<StandingR
   // Earliest anchored height per shadow key, plus the commitments seen for each key.
   const anchored = new Map<string, { height: number; commitment: ShadowCommitment }>();
   const commitmentsById = new Map<string, ShadowCommitment>();
-  let unknownCompetitor = false;
+  // Unchecked candidates: shadow key and claimed height (-1 when unknown, so it always conflicts).
+  const unknownCandidates: { shadowPubkey: string; height: number }[] = [];
 
   for (const cand of candidates) {
     const c = verifyCommitment(cand?.commitment);
@@ -71,7 +74,7 @@ export async function resolveStanding(params: StandingParams): Promise<StandingR
         anchored.set(c.value.shadowPubkey, { height: t.value.blockHeight, commitment: c.value });
       }
     } else if (t.status === 'unknown') {
-      unknownCompetitor = true;
+      unknownCandidates.push({ shadowPubkey: c.value.shadowPubkey, height: t.claimedHeight ?? -1 });
     }
     // pending, shallow, after-q-day and invalid candidates cannot precede a deep anchor.
   }
@@ -93,13 +96,17 @@ export async function resolveStanding(params: StandingParams): Promise<StandingR
 
   const live = [...anchored.entries()].filter(([k]) => !revoked.has(k));
   if (live.length === 0) {
-    if (unknownCompetitor || unknownRevocation) return { status: 'conflicts-unknown' };
+    if (unknownCandidates.length > 0 || unknownRevocation) return { status: 'conflicts-unknown' };
     return anchored.size > 0 ? { status: 'revoked' } : { status: 'none' };
   }
-  // Unverifiable competitors have unknown height and could sit at or below the winner.
-  if (unknownCompetitor || unknownRevocation) return { status: 'conflicts-unknown' };
+  if (unknownRevocation) return { status: 'conflicts-unknown' };
   const minHeight = Math.min(...live.map(([, v]) => v.height));
   const winners = live.filter(([, v]) => v.height === minHeight);
+  // An unchecked competitor for another shadow key could sit at or below the winner.
+  const winnerKey = winners[0][0];
+  if (unknownCandidates.some((u) => u.height <= minHeight && (winners.length > 1 || u.shadowPubkey !== winnerKey))) {
+    return { status: 'conflicts-unknown' };
+  }
   if (winners.length > 1) return { status: 'tied' };
   return { status: 'standing', commitment: winners[0][1].commitment, blockHeight: minHeight };
 }

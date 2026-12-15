@@ -9,8 +9,13 @@ import {
   resolveRotations,
   verifyRotation,
   verifyRotationChain,
+  buildOtsAttestation,
+  bytesToHex,
+  signEvent,
+  type NostrEvent,
+  type OtsVerification,
 } from '../src/index.js';
-import { nsec, resign, shadowKey } from './helpers.js';
+import { fakeOtsProof, nsec, resign, shadowKey } from './helpers.js';
 
 const oldSk = nsec(10);
 const newSk = nsec(11);
@@ -128,31 +133,69 @@ describe('verifyRotationChain', () => {
     rots.push(r);
     prev = r.id;
   }
+  const pk0 = getPublicKeyHex(keys[0]);
+  const att = (e: NostrEvent) => signEvent(buildOtsAttestation({ target: e, otsProof: fakeOtsProof(e.id), pubkey: pk0, createdAt: 1 }), keys[0]);
+  const entry = (e: NostrEvent) => ({ commitment: e, attestation: att(e) });
+  const at = (h: number): OtsVerification => ({ status: 'anchored', blockHeight: h, blockTime: 0 });
+  function verifierFor(map: Record<string, OtsVerification>) {
+    return ({ digest }: { digest: Uint8Array }) => map[bytesToHex(digest)] ?? { status: 'invalid' as const };
+  }
+  const allAnchored = verifierFor({ [commits[1].id]: at(100), [commits[2].id]: at(101) });
+  const policy = { verifier: allAnchored, qDayHeight: 1000, tipHeight: 2000 };
+  const later = commits.slice(1).map(entry);
 
-  it('a chain of 3 passes, in any input order', () => {
-    const r = verifyRotationChain({ commitment: commits[0], rotations: [rots[2], rots[0], rots[1]], commitments: commits.slice(1) });
+  it('a chain of 3 passes, in any input order', async () => {
+    const r = await verifyRotationChain({ commitment: commits[0], rotations: [rots[2], rots[0], rots[1]], commitments: later, ...policy });
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.value.links.map((l) => l.eventId)).toEqual(rots.map((x) => x.id));
       expect(r.value.finalPubkey).toBe(getPublicKeyHex(keys[3]));
     }
   });
-  it('depth over maxDepth is invalid', () => {
-    expect(verifyRotationChain({ commitment: commits[0], rotations: rots, commitments: commits.slice(1), maxDepth: 2 }).ok).toBe(false);
+  it('depth over maxDepth is invalid', async () => {
+    expect((await verifyRotationChain({ commitment: commits[0], rotations: rots, commitments: later, maxDepth: 2, ...policy })).ok).toBe(false);
   });
-  it('a gap (missing middle link) is invalid, not partial', () => {
-    expect(verifyRotationChain({ commitment: commits[0], rotations: [rots[0], rots[2]], commitments: commits.slice(1) }).ok).toBe(false);
+  it('a gap (missing middle link) is invalid, not partial', async () => {
+    expect((await verifyRotationChain({ commitment: commits[0], rotations: [rots[0], rots[2]], commitments: later, ...policy })).ok).toBe(false);
   });
-  it('a wrong prev is invalid', () => {
+  it('a wrong prev is invalid', async () => {
     const badPrev = createRotation({ commitment: commits[1], shadowSecretKey: shadows[1].secretKey, newNostrSecretKey: keys[2], prev: 'ab'.repeat(32), createdAt: 21 });
-    expect(verifyRotationChain({ commitment: commits[0], rotations: [rots[0], badPrev], commitments: commits.slice(1, 2) }).ok).toBe(false);
+    expect((await verifyRotationChain({ commitment: commits[0], rotations: [rots[0], badPrev], commitments: later.slice(0, 1), ...policy })).ok).toBe(false);
   });
-  it('a fork (two rotations with the same prev) is invalid', () => {
+  it('a fork (two rotations with the same prev) is invalid', async () => {
     const fork = createRotation({ commitment: commits[0], shadowSecretKey: shadows[0].secretKey, newNostrSecretKey: nsec(40), createdAt: 20 });
-    expect(verifyRotationChain({ commitment: commits[0], rotations: [rots[0], fork] })).toEqual({ ok: false, reason: 'fork' });
+    expect(await verifyRotationChain({ commitment: commits[0], rotations: [rots[0], fork], ...policy })).toEqual({ ok: false, reason: 'fork' });
   });
-  it('a single rotation without extra commitments passes', () => {
-    expect(verifyRotationChain({ commitment: commits[0], rotations: [rots[0]] }).ok).toBe(true);
-    expect(verifyRotationChain({ commitment: commits[0], rotations: [] }).ok).toBe(false);
+  it('a single rotation without extra commitments passes', async () => {
+    expect((await verifyRotationChain({ commitment: commits[0], rotations: [rots[0]], ...policy })).ok).toBe(true);
+    expect((await verifyRotationChain({ commitment: commits[0], rotations: [], ...policy })).ok).toBe(false);
+  });
+  it('requires the Q-Day policy', async () => {
+    const { qDayHeight: _q, ...noQ } = policy;
+    expect(await verifyRotationChain({ commitment: commits[0], rotations: [rots[0]], ...noQ } as any)).toEqual({ ok: false, reason: 'invalid qDayHeight' });
+  });
+  it('a commitment used for a later link must be anchored before Q-Day', async () => {
+    const run = (map: Record<string, OtsVerification>) =>
+      verifyRotationChain({ commitment: commits[0], rotations: rots.slice(0, 2), commitments: later.slice(0, 1), ...policy, verifier: verifierFor(map) });
+    expect(await run({ [commits[1].id]: at(1000) })).toEqual({ ok: false, reason: 'commitment not anchored before Q-Day' });
+    expect(await run({ [commits[1].id]: { status: 'pending' } })).toEqual({ ok: false, reason: 'commitment not anchored before Q-Day' });
+    expect(await run({ [commits[1].id]: { status: 'unchecked' } })).toEqual({ ok: false, reason: 'commitment timestamp unknown' });
+    expect((await run({ [commits[1].id]: at(999) })).ok).toBe(true);
+    expect((await run({ [commits[1].id]: at(1995) })).ok).toBe(false); // shallow at tip 2000
+  });
+  it('created_at must strictly increase along the chain', async () => {
+    const same = createRotation({ commitment: commits[1], shadowSecretKey: shadows[1].secretKey, newNostrSecretKey: keys[2], prev: rots[0].id, createdAt: 20 });
+    expect(await verifyRotationChain({ commitment: commits[0], rotations: [rots[0], same], commitments: later.slice(0, 1), ...policy })).toEqual({
+      ok: false,
+      reason: 'created_at not increasing',
+    });
+  });
+  it('an unused commitment fails closed', async () => {
+    expect(await verifyRotationChain({ commitment: commits[0], rotations: [rots[0]], commitments: later.slice(0, 1), ...policy })).toEqual({
+      ok: false,
+      reason: 'unused commitment',
+    });
+    const stray = createCommitment({ nostrSecretKey: nsec(41), shadowSecretKey: shadows[0].secretKey, createdAt: 10 });
+    expect((await verifyRotationChain({ commitment: commits[0], rotations: rots, commitments: [...later, entry(stray)], ...policy })).ok).toBe(false);
   });
 });

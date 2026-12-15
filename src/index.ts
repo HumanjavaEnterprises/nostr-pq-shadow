@@ -54,7 +54,7 @@ export {
   resolveRotations,
   verifyRotationChain,
 } from './rotation.js';
-export type { CreateRotationOptions, RotationResolution, RotationChainResult } from './rotation.js';
+export type { CreateRotationOptions, RotationResolution, RotationChainResult, RotationChainParams } from './rotation.js';
 export { KIND_SHADOW_REVOCATION, createRevocation, verifyRevocation } from './revocation.js';
 export type { CreateRevocationOptions } from './revocation.js';
 export { resolveStanding } from './standing.js';

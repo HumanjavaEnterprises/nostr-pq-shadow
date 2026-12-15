@@ -5,6 +5,11 @@
  * for Bitcoin attestations, compares the result with the merkle root of a header the
  * test supplies. Supports sha256, append, prepend and forks, which is enough to prove
  * the `OtsProofVerifier` contract on a structurally real path.
+ *
+ * Bounds follow SPEC.md: depth 256, 4096 nodes, 4096-byte messages, ops limited to
+ * sha256, append and prepend. Unknown notaries are ignored: a proof with no Bitcoin
+ * attestation is `pending`; one whose Bitcoin attestation has no trusted header is
+ * `unchecked` with the least such height.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes } from '@noble/hashes/utils.js';
@@ -12,6 +17,9 @@ import { bytesToHex, parseOtsProofHeader, type OtsVerification } from '../../src
 
 export const TAG_BITCOIN = '0588960d73d71901';
 export const TAG_PENDING = '83dfe30d2ef90c8e';
+export const MAX_DEPTH = 256;
+export const MAX_NODES = 4096;
+export const MAX_MSG_BYTES = 4096;
 
 class Reader {
   constructor(
@@ -46,17 +54,20 @@ class Reader {
 
 type Leaf = { kind: 'bitcoin'; height: number; msg: Uint8Array } | { kind: 'pending' } | { kind: 'unknown' };
 
-function walk(r: Reader, msg: Uint8Array, out: Leaf[], depth = 0): void {
-  if (depth > 256) throw new Error('too deep');
+type Budget = { nodes: number };
+
+function walk(r: Reader, msg: Uint8Array, out: Leaf[], budget: Budget, depth = 0): void {
+  if (depth > MAX_DEPTH) throw new Error('too deep');
   let tag = r.byte();
   while (tag === 0xff) {
-    walkOne(r, r.byte(), msg, out, depth);
+    walkOne(r, r.byte(), msg, out, budget, depth);
     tag = r.byte();
   }
-  walkOne(r, tag, msg, out, depth);
+  walkOne(r, tag, msg, out, budget, depth);
 }
 
-function walkOne(r: Reader, tag: number, msg: Uint8Array, out: Leaf[], depth: number): void {
+function walkOne(r: Reader, tag: number, msg: Uint8Array, out: Leaf[], budget: Budget, depth: number): void {
+  if (++budget.nodes > MAX_NODES) throw new Error('too many nodes');
   if (tag === 0x00) {
     const t = bytesToHex(r.bytes(8));
     const payload = new Reader(r.varbytes(), 0);
@@ -70,7 +81,8 @@ function walkOne(r: Reader, tag: number, msg: Uint8Array, out: Leaf[], depth: nu
   else if (tag === 0xf0) next = concatBytes(msg, r.varbytes());
   else if (tag === 0xf1) next = concatBytes(r.varbytes(), msg);
   else throw new Error(`unsupported op 0x${tag.toString(16)}`);
-  walk(r, next, out, depth + 1);
+  if (next.length > MAX_MSG_BYTES) throw new Error('message too long');
+  walk(r, next, out, budget, depth + 1);
 }
 
 /** Build an OtsProofVerifier backed by a map of trusted 80-byte headers by height. */
@@ -82,27 +94,32 @@ export function referenceVerifier(headers: Map<number, Uint8Array>) {
       if (bytesToHex(h.digest) !== bytesToHex(digest)) return { status: 'invalid' };
       const r = new Reader(proof, 31 + 2 + 32);
       leaves = [];
-      walk(r, h.digest, leaves);
+      walk(r, h.digest, leaves, { nodes: 0 });
       if (r.pos !== proof.length) return { status: 'invalid' };
     } catch {
       return { status: 'invalid' };
     }
     let best: number | undefined;
+    let unchecked: number | undefined;
     for (const l of leaves) {
       if (l.kind !== 'bitcoin') continue;
       const header = headers.get(l.height);
-      if (!header) continue;
+      if (!header) {
+        if (unchecked === undefined || l.height < unchecked) unchecked = l.height;
+        continue;
+      }
       // OTS commits to the merkle root in the header's internal byte order (bytes 36..68).
       if (bytesToHex(header.slice(36, 68)) !== bytesToHex(l.msg)) return { status: 'invalid' };
       if (best === undefined || l.height < best) best = l.height;
     }
+    // A lower Bitcoin attestation that cannot be checked could be the true earliest anchor.
+    if (unchecked !== undefined && (best === undefined || unchecked < best)) return { status: 'unchecked', blockHeight: unchecked };
     if (best !== undefined) {
       const header = headers.get(best)!;
       const time = header[68] | (header[69] << 8) | (header[70] << 16) | (header[71] * 2 ** 24);
       return { status: 'anchored', blockHeight: best, blockTime: time };
     }
-    if (leaves.some((l) => l.kind === 'pending') && !leaves.some((l) => l.kind !== 'pending')) return { status: 'pending' };
-    return { status: 'unchecked' };
+    return { status: 'pending' };
   };
 }
 

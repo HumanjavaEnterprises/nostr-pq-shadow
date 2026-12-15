@@ -57,14 +57,31 @@ describe('reference walker on a hand-built OTS path', () => {
       expect(verifier({ digest, proof: bad }).status).not.toBe('anchored');
     }
   });
-  it('an unknown notary gives unchecked, a calendar-only proof gives pending', () => {
-    expect(verifier({ digest, proof: build('0102030405060708', [1, 2]) })).toEqual({ status: 'unchecked' });
+  it('no recognised bitcoin attestation (unknown notary or calendar only) gives pending, not unchecked', () => {
+    expect(verifier({ digest, proof: build('0102030405060708', [1, 2]) })).toEqual({ status: 'pending' });
     expect(verifier({ digest, proof: build(TAG_PENDING, [...varbytes(new TextEncoder().encode('https://c.example'))]) })).toEqual({
       status: 'pending',
     });
   });
   it('a bitcoin attestation with no trusted header is unchecked; trailing bytes are invalid', () => {
-    expect(referenceVerifier(new Map())({ digest, proof })).toEqual({ status: 'unchecked' });
+    expect(referenceVerifier(new Map())({ digest, proof })).toEqual({ status: 'unchecked', blockHeight: HEIGHT });
     expect(verifier({ digest, proof: Uint8Array.from([...proof, 0x00]) })).toEqual({ status: 'invalid' });
+  });
+  it('a lower unchecked bitcoin attestation beside an anchored one is unchecked, not anchored', () => {
+    const two = Uint8Array.from([
+      ...OTS_HEADER_MAGIC, 0x01, 0x08, ...digest,
+      0xff, 0x00, ...hexToBytes(TAG_BITCOIN, 8), ...varbytes(Uint8Array.from(varuint(HEIGHT - 10))),
+      0xf0, ...varbytes(nonce), 0x08,
+      0xf1, ...varbytes(sibling), 0x08,
+      0x00, ...hexToBytes(TAG_BITCOIN, 8), ...varbytes(Uint8Array.from(varuint(HEIGHT))),
+    ]);
+    expect(verifier({ digest, proof: two })).toEqual({ status: 'unchecked', blockHeight: HEIGHT - 10 });
+  });
+  it('enforces walker bounds on message size and node count', () => {
+    const big = new Uint8Array(4097);
+    expect(verifier({ digest, proof: Uint8Array.from([...OTS_HEADER_MAGIC, 0x01, 0x08, ...digest, 0xf0, ...varbytes(big), 0x08, 0x00, ...hexToBytes(TAG_PENDING, 8), 0x00]) })).toEqual({ status: 'invalid' });
+    const fork = [] as number[];
+    for (let i = 0; i < 4100; i++) fork.push(0xff, 0x00, ...hexToBytes(TAG_PENDING, 8), 0x00);
+    expect(verifier({ digest, proof: Uint8Array.from([...OTS_HEADER_MAGIC, 0x01, 0x08, ...digest, ...fork, 0x00, ...hexToBytes(TAG_PENDING, 8), 0x00]) })).toEqual({ status: 'invalid' });
   });
 });

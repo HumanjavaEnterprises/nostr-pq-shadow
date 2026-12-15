@@ -56,6 +56,20 @@ describe('resolveStanding', () => {
       status: 'conflicts-unknown',
     });
   });
+  it('an unchecked competitor whose claimed height is above the winner or at Q-Day does not block', async () => {
+    for (const h of [101, 5000]) {
+      const verifier = verifierFor({ [c1.id]: at(100), [c2.id]: { status: 'unchecked', blockHeight: h } });
+      const r = await resolveStanding({ pubkey: pk, candidates: [cand(c1), cand(c2)], verifier, ...policy });
+      expect(r.status === 'standing' && r.commitment.eventId).toBe(c1.id);
+    }
+    const low = verifierFor({ [c1.id]: at(100), [c2.id]: { status: 'unchecked', blockHeight: 100 } });
+    expect((await resolveStanding({ pubkey: pk, candidates: [cand(c1), cand(c2)], verifier: low, ...policy })).status).toBe('conflicts-unknown');
+  });
+  it('an unchecked proof for the winning shadow key itself does not block', async () => {
+    const verifier = verifierFor({ [c1.id]: at(100), [c1b.id]: { status: 'unchecked' } });
+    const r = await resolveStanding({ pubkey: pk, candidates: [cand(c1), cand(c1b)], verifier, ...policy });
+    expect(r.status).toBe('standing');
+  });
   it('anchors at or after qDayHeight, shallow or pending anchors do not count', async () => {
     const verifier = verifierFor({ [c1.id]: at(1000), [c2.id]: at(1995), [c3.id]: { status: 'pending' } });
     expect(await resolveStanding({ pubkey: pk, candidates: [cand(c1), cand(c2), cand(c3)], verifier, qDayHeight: 1000, tipHeight: 1999 })).toEqual({

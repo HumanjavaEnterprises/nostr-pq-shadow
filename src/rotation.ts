@@ -26,6 +26,7 @@ import {
   shadowSign,
   verifyShadowSignature,
 } from './shadow.js';
+import { DEFAULT_MIN_DEPTH, verifyEventTimestamp, type TimestampPolicy } from './ots.js';
 import type { NostrEvent, ShadowCommitment, ShadowRotation, VerifyResult } from './types.js';
 
 /** Provisional, draft event kind for shadow-authorised rotations. Subject to change. */
@@ -176,22 +177,34 @@ export type RotationChainResult =
   | { ok: true; value: { finalPubkey: string; links: ShadowRotation[] } }
   | { ok: false; reason: string };
 
+export interface RotationChainParams extends TimestampPolicy {
+  /** Root commitment. Its own standing is the caller's job (see `resolveStanding`). */
+  commitment: unknown;
+  rotations: unknown[];
+  /** Commitments of later keys in the chain, each with its kind 1040 attestation. */
+  commitments?: { commitment: unknown; attestation: unknown }[];
+  maxDepth?: number;
+}
+
 /**
  * Verify a chain of rotations starting at `commitment`. Each later link must be
  * authorised by a commitment of the key it rotates away from, passed in
- * `commitments`, and its `prev` must equal the id of the link before it. Fails
- * closed on any gap, fork, ambiguity, unused input or depth over `maxDepth`: the
- * result is invalid, never partial.
+ * `commitments`, anchored strictly before `qDayHeight` at `minDepth` or deeper under
+ * the same policy as `resolveStanding`. Each link's `prev` must equal the id of the
+ * link before it, and `created_at` must strictly increase along the chain. Fails
+ * closed on any gap, fork, ambiguity, unused rotation or commitment, unanchored or
+ * unknown later commitment, or depth over `maxDepth`: the result is invalid, never
+ * partial. Never throws.
  *
- * This checks signatures and links only. Whether each commitment had standing
- * before Q-Day is the caller's job (see `resolveStanding`).
+ * The root commitment's standing is not checked here (see `resolveStanding`).
  */
-export function verifyRotationChain(params: {
-  commitment: unknown;
-  rotations: unknown[];
-  commitments?: unknown[];
-  maxDepth?: number;
-}): RotationChainResult {
+export async function verifyRotationChain(params: RotationChainParams): Promise<RotationChainResult> {
+  if (!params || typeof params !== 'object') return { ok: false, reason: 'invalid input' };
+  if (!Number.isSafeInteger(params.qDayHeight) || params.qDayHeight <= 0) return { ok: false, reason: 'invalid qDayHeight' };
+  if (!Number.isSafeInteger(params.tipHeight) || params.tipHeight < 0) return { ok: false, reason: 'invalid tipHeight' };
+  if (typeof params.verifier !== 'function') return { ok: false, reason: 'invalid verifier' };
+  const minDepth = params.minDepth ?? DEFAULT_MIN_DEPTH;
+  if (!Number.isSafeInteger(minDepth) || minDepth < 1) return { ok: false, reason: 'invalid minDepth' };
   const maxDepth = params.maxDepth ?? 16;
   if (!Number.isSafeInteger(maxDepth) || maxDepth < 1) return { ok: false, reason: 'invalid maxDepth' };
   const rotations = params.rotations;
@@ -202,13 +215,19 @@ export function verifyRotationChain(params: {
   const root = verifyCommitment(params.commitment);
   if (!root.ok) return { ok: false, reason: `commitment: ${root.reason}` };
 
-  const commitsByPubkey = new Map<string, ShadowCommitment[]>();
-  for (const ev of extra) {
-    const v = verifyCommitment(ev);
+  type Later = { value: ShadowCommitment; event: NostrEvent; attestations: unknown[] };
+  const commitsByPubkey = new Map<string, Later[]>();
+  const laterIds = new Set<string>();
+  for (const item of extra) {
+    const v = verifyCommitment(item?.commitment);
     if (!v.ok) return { ok: false, reason: `commitment: ${v.reason}` };
+    if (v.value.eventId === root.value.eventId) return { ok: false, reason: 'unused commitment' };
     const list = commitsByPubkey.get(v.value.pubkey) ?? [];
-    if (!list.some((x) => x.eventId === v.value.eventId)) list.push(v.value);
+    const existing = list.find((x) => x.value.eventId === v.value.eventId);
+    if (existing) existing.attestations.push(item.attestation);
+    else list.push({ value: v.value, event: item.commitment as NostrEvent, attestations: [item.attestation] });
     commitsByPubkey.set(v.value.pubkey, list);
+    laterIds.add(v.value.eventId);
   }
 
   const seen = new Set<string>();
@@ -224,17 +243,28 @@ export function verifyRotationChain(params: {
 
   const links: ShadowRotation[] = [];
   const used = new Set<string>();
-  let current: ShadowCommitment = root.value;
+  const usedCommits = new Set<string>();
+  let current: Later | undefined;
+  let currentValue: ShadowCommitment = root.value;
   let prev = ZERO_ID;
   for (;;) {
     const matches: ShadowRotation[] = [];
     for (const r of unique) {
-      const v = verifyRotationAgainst(r, current);
+      const v = verifyRotationAgainst(r, currentValue);
       if (v.ok && v.value.prev === prev) matches.push(v.value);
     }
     if (matches.length > 1) return { ok: false, reason: 'fork' };
     if (matches.length === 0) break;
     const link = matches[0];
+    if (current) {
+      // A later commitment authorises this link: it must have been anchored before Q-Day.
+      const anchored = await anchoredBeforeQDay(current, params, minDepth);
+      if (anchored !== 'ok') return { ok: false, reason: anchored };
+      usedCommits.add(current.value.eventId);
+    }
+    if (links.length > 0 && link.createdAt <= links[links.length - 1].createdAt) {
+      return { ok: false, reason: 'created_at not increasing' };
+    }
     links.push(link);
     used.add(link.eventId);
     if (links.length > maxDepth) return { ok: false, reason: 'chain too deep' };
@@ -242,9 +272,25 @@ export function verifyRotationChain(params: {
     if (!next) break;
     if (next.length > 1) return { ok: false, reason: 'ambiguous commitment' };
     current = next[0];
+    currentValue = current.value;
     prev = link.eventId;
   }
   if (used.size !== unique.length) return { ok: false, reason: 'gap or unlinked rotation' };
   if (links.length === 0) return { ok: false, reason: 'no rotation' };
+  if (usedCommits.size !== laterIds.size) return { ok: false, reason: 'unused commitment' };
   return { ok: true, value: { finalPubkey: links[links.length - 1].newPubkey, links } };
+}
+
+async function anchoredBeforeQDay(
+  c: { event: NostrEvent; attestations: unknown[] },
+  policy: TimestampPolicy,
+  minDepth: number,
+): Promise<'ok' | 'commitment timestamp unknown' | 'commitment not anchored before Q-Day'> {
+  let unknown = false;
+  for (const a of c.attestations) {
+    const t = await verifyEventTimestamp({ id: c.event.id, sig: c.event.sig, kind: c.event.kind }, a, { ...policy, minDepth });
+    if (t.ok) return 'ok';
+    if (t.status === 'unknown') unknown = true;
+  }
+  return unknown ? 'commitment timestamp unknown' : 'commitment not anchored before Q-Day';
 }

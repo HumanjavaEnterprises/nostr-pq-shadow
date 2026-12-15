@@ -81,7 +81,7 @@ destroyShadowKey({ root, keypair }); // zeroise
 | `createCommitment`, `buildCommitmentEvent`, `verifyCommitment` | Kind 1340 commitment |
 | `createRotation`, `verifyRotation` | Kind 1341 shadow-authorised rotation |
 | `resolveRotations({ commitment, candidates, prev? })` | Equivocation-aware, order-independent rotation resolution |
-| `verifyRotationChain({ commitment, rotations, commitments?, maxDepth? })` | Fail-closed chain verification |
+| `verifyRotationChain({ commitment, rotations, commitments?, verifier, qDayHeight, tipHeight, minDepth?, maxDepth? })` | Async, fail-closed chain verification; later commitments (`{ commitment, attestation }`) must be anchored before Q-Day |
 | `createRevocation`, `verifyRevocation` | Kind 1342 pre-Q-Day revocation, optional replacement |
 | `resolveStanding(params)` | Which commitment has standing: `standing`, `tied`, `conflicts-unknown`, `none` or `revoked` |
 | `otsDigest(event, { version? })`, `parseOtsProofHeader(bytes)` | NIP-03 digest (v1 id, or v2 `sha256(id || sig)`) and OTS header parsing |

@@ -153,17 +153,27 @@ export function parseOtsAttestation(event: unknown): VerifyResult<ParsedOtsAttes
 export type OtsVerification =
   /** Fully verified to a Bitcoin block the caller trusts. `blockTime` is display only. */
   | { status: 'anchored'; blockHeight: number; blockTime: number }
-  /** Only calendar (pending) attestations; not yet in a block. */
+  /**
+   * No recognised Bitcoin attestation: only calendar (pending) or unknown-notary
+   * attestations. The proof cannot anchor anything yet.
+   */
   | { status: 'pending' }
-  /** The verifier could not check the proof (unknown notary, no headers, offline). */
-  | { status: 'unchecked' }
+  /**
+   * The proof carries a Bitcoin attestation the verifier could not check right now
+   * (no header for that height, offline). `blockHeight`, when given, is the least
+   * height named by such an attestation; it lets callers ignore an unchecked
+   * competitor that could only be later. Never use `unchecked` for a proof with no
+   * Bitcoin attestation: that is `pending`.
+   */
+  | { status: 'unchecked'; blockHeight?: number }
   /** The proof is malformed or does not lead to a trusted block. */
   | { status: 'invalid' };
 
 /**
  * Caller-supplied OTS verifier. It must fully verify the proof's operations from
  * `digest` to a Bitcoin block merkle root using headers the caller trusts, and report
- * the earliest anchoring block.
+ * the earliest anchoring block. See SPEC.md for the walker bounds and header trust a
+ * verifier is expected to apply.
  */
 export type OtsProofVerifier = (input: { digest: Uint8Array; proof: Uint8Array }) =>
   | Promise<OtsVerification>
@@ -194,7 +204,13 @@ export interface AnchoredTimestamp {
  */
 export type TimestampResult =
   | { ok: true; value: AnchoredTimestamp }
-  | { ok: false; status: 'invalid' | 'pending' | 'unknown' | 'shallow' | 'after-q-day'; reason: string };
+  | {
+      ok: false;
+      status: 'invalid' | 'pending' | 'unknown' | 'shallow' | 'after-q-day';
+      reason: string;
+      /** For `unknown` only: least block height the unchecked proof claims, when known. */
+      claimedHeight?: number;
+    };
 
 /** @internal Timestamp check for an already verified event. */
 export async function verifyEventTimestamp(
@@ -232,7 +248,13 @@ export async function verifyEventTimestamp(
     return { ok: false, status: 'unknown', reason: `verifier error: ${err instanceof Error ? err.message : 'unknown'}` };
   }
   if (!res || typeof res !== 'object') return { ok: false, status: 'unknown', reason: 'verifier returned malformed result' };
-  if (res.status === 'unchecked') return { ok: false, status: 'unknown', reason: 'proof unchecked' };
+  if (res.status === 'unchecked') {
+    const h = res.blockHeight;
+    if (h === undefined || !Number.isSafeInteger(h) || h < 0) return { ok: false, status: 'unknown', reason: 'proof unchecked' };
+    // Even if the unchecked attestation is genuine it is at or after Q-Day, so it cannot count.
+    if (h >= policy.qDayHeight) return { ok: false, status: 'after-q-day', reason: 'not anchored before Q-Day' };
+    return { ok: false, status: 'unknown', reason: 'proof unchecked', claimedHeight: h };
+  }
   if (res.status === 'pending') return { ok: false, status: 'pending', reason: 'proof not yet anchored' };
   if (res.status !== 'anchored') return { ok: false, status: 'invalid', reason: 'proof invalid' };
   if (!Number.isSafeInteger(res.blockHeight) || res.blockHeight < 0 || !Number.isSafeInteger(res.blockTime)) {

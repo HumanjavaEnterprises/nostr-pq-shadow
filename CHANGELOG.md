@@ -13,7 +13,8 @@ Wire format v2. Not compatible with 0.1.0 events.
 - Rotation message adds `prev` and `created_at`; rotation events add a `prev` tag.
 - `generateShadowKey()` takes no arguments and returns `{ root, keypair }`. The keygen seed is `HKDF-SHA256(root, "nostr-pq-shadow/seed/v2/<alg>")`.
 - Q-Day checks use block height (`qDayHeight`, `tipHeight`, `minDepth`); block time is display only.
-- `OtsProofVerifier` returns `anchored`, `pending`, `unchecked` or `invalid`; `verifyCommitmentTimestamp` reports `unknown` for unchecked proofs.
+- `OtsProofVerifier` returns `anchored`, `pending`, `unchecked` or `invalid`; `verifyCommitmentTimestamp` reports `unknown` for unchecked proofs. `pending` covers any proof with no recognised Bitcoin attestation (calendar or unknown notary only) and never blocks standing. `unchecked` may carry the least claimed `blockHeight`; an unchecked competitor above the winning height, at or after Q-Day, or for the winning shadow key does not block standing.
+- `verifyRotationChain` is async and takes the Q-Day policy (`verifier`, `qDayHeight`, `tipHeight`, `minDepth`). `commitments` entries are `{ commitment, attestation }`; each one that authorises a later link must be anchored before Q-Day. `created_at` must strictly increase along the chain, and unused commitments fail closed.
 
 ### Added
 - `verifyRotationChain` with fail-closed gap, fork and depth handling.
@@ -22,7 +23,8 @@ Wire format v2. Not compatible with 0.1.0 events.
 - `resolveStanding`: earliest anchored commitment wins, with `tied`, `conflicts-unknown`, `none` and `revoked` outcomes.
 - NIP-03 `["v", "2"]` digests (`sha256(id || sig)`) via `otsDigest(event, { version: 2 })`.
 - `shadowKeyFromRoot`, `shadowKeyFromSeed`, `deriveShadowSeed`, and bech32 `pqshadowsec` backup (`encodeShadowRoot`, `decodeShadowRoot`).
-- Test-only OTS reference walker and a hand-built proof fixture.
+- Test-only OTS reference walker and a hand-built proof fixture, with depth, node and message-size bounds.
+- SPEC guidance on verifier bounds and header trust; SECURITY guidance on storing shadow keys in apps.
 - SPEC sections on standing, chains, revocation, seed backup, relay size and related proposals.
 
 ## [0.1.0] - Unreleased
