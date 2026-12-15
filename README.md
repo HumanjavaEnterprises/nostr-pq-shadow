@@ -21,7 +21,7 @@ The design is inspired by [Q-Proof](https://github.com/timechainimmortality/q-pr
 npm install nostr-pq-shadow
 ```
 
-Node >= 22.12, ESM and CommonJS. Runtime dependencies are `@noble/post-quantum`, `@noble/curves` and `@noble/hashes`, pinned exact.
+Node 24.24+, ESM and CommonJS. Runtime dependencies are `@noble/post-quantum`, `@noble/curves` and `@noble/hashes`, pinned exact.
 
 In a page without a bundler, the browser bundle exposes a global `NostrPqShadow`:
 
